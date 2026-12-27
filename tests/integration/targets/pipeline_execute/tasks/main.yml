@@ -1,0 +1,129 @@
+---
+# Requires a harmless sandbox pipeline (for example a single shell step).
+# Configuration is read from the environment; the target is skipped when unset.
+- name: Read Harness sandbox configuration
+  ansible.builtin.set_fact:
+    harness_conn:
+      apikey: "{{ lookup('ansible.builtin.env', 'HARNESS_API_KEY') }}"
+      account_identifier: "{{ lookup('ansible.builtin.env', 'HARNESS_ACCOUNT') }}"
+      org_identifier: "{{ lookup('ansible.builtin.env', 'HARNESS_ORG') }}"
+      project_identifier: "{{ lookup('ansible.builtin.env', 'HARNESS_PROJECT') }}"
+    harness_pipeline: "{{ lookup('ansible.builtin.env', 'HARNESS_PIPELINE') }}"
+  no_log: true
+
+- name: Run the Harness integration tests
+  when: harness_conn.values() | select('equalto', '') | list | length == 0 and harness_pipeline | length > 0
+  block:
+    - name: Check mode does not start an execution
+      adinda.harness.pipeline_execute:
+        pipeline_identifier: "{{ harness_pipeline }}"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+      check_mode: true
+      register: check_run
+
+    - name: Assert check mode result
+      ansible.builtin.assert:
+        that:
+          - check_run is not changed
+          - check_run.execution_id is not defined
+
+    - name: Start the pipeline
+      adinda.harness.pipeline_execute:
+        pipeline_identifier: "{{ harness_pipeline }}"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+      register: run
+
+    - name: Assert execution started
+      ansible.builtin.assert:
+        that:
+          - run is changed
+          - run.execution_id | length > 0
+
+    - name: Wait for the pipeline to finish
+      adinda.harness.pipeline_execution_info:
+        execution_id: "{{ run.execution_id }}"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+        timeout: 600
+        interval: 10
+      register: result
+
+    - name: Assert pipeline succeeded
+      ansible.builtin.assert:
+        that:
+          - result is not changed
+          - result.finished
+          - result.status | lower == 'success'
+          - result.execution_id == run.execution_id
+
+    - name: Create a runtime inputs file
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yml
+      register: inputs_tmp
+
+    - name: Write runtime inputs
+      ansible.builtin.copy:
+        dest: "{{ inputs_tmp.path }}"
+        content: |
+          pipeline:
+            identifier: {{ harness_pipeline }}
+        mode: "0600"
+
+    - name: Start the pipeline using an inputs file
+      adinda.harness.pipeline_execute:
+        pipeline_identifier: "{{ harness_pipeline }}"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+        inputs_file: "{{ inputs_tmp.path }}"
+      register: run_file
+
+    - name: Wait for the inputs-file run to finish
+      adinda.harness.pipeline_execution_info:
+        execution_id: "{{ run_file.execution_id }}"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+        timeout: 600
+      register: result_file
+
+    - name: Assert inputs-file run succeeded
+      ansible.builtin.assert:
+        that:
+          - result_file.status | lower == 'success'
+
+    - name: Polling an unknown execution fails
+      adinda.harness.pipeline_execution_info:
+        execution_id: "does-not-exist-000000"
+        apikey: "{{ harness_conn.apikey }}"
+        account_identifier: "{{ harness_conn.account_identifier }}"
+        org_identifier: "{{ harness_conn.org_identifier }}"
+        project_identifier: "{{ harness_conn.project_identifier }}"
+        max_errors: 1
+        interval: 1
+      register: unknown
+      ignore_errors: true
+
+    - name: Assert unknown execution failed
+      ansible.builtin.assert:
+        that:
+          - unknown is failed
+          - "'consecutive errors' in unknown.msg"
+
+  always:
+    - name: Remove runtime inputs file
+      ansible.builtin.file:
+        path: "{{ inputs_tmp.path }}"
+        state: absent
+      when: inputs_tmp.path is defined

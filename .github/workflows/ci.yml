@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COLLECTION_PATH: ansible_collections/adinda/harness
+  PYTHON_VERSION: "3.12"
+  # All pip installs (including those run by ansible-test) must use the approved internal index.
+  PIP_INDEX_URL: ${{ secrets.PIP_INDEX_URL }}
+
+jobs:
+  sanity-and-unit:
+    name: Sanity and unit (ansible-core ${{ matrix.name }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "2.16"
+            pip_args: "ansible-core>=2.16,<2.17"
+            experimental: false
+          - name: "2.17"
+            pip_args: "ansible-core>=2.17,<2.18"
+            experimental: false
+          - name: "2.18"
+            pip_args: "ansible-core>=2.18,<2.19"
+            experimental: false
+          - name: "latest (incl. pre-releases)"
+            pip_args: "--pre ansible-core"
+            experimental: true
+    steps:
+      - name: Require internal package index
+        run: |
+          if [ -z "${PIP_INDEX_URL}" ]; then
+            echo "Secret PIP_INDEX_URL is not set; refusing to install from a public index." >&2
+            exit 1
+          fi
+
+      - name: Check out collection
+        uses: actions/checkout@v4
+        with:
+          path: ${{ env.COLLECTION_PATH }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install ansible-core
+        run: python -m pip install ${{ matrix.pip_args }}
+
+      - name: Sanity tests
+        working-directory: ${{ env.COLLECTION_PATH }}
+        run: ansible-test sanity --venv --python ${{ env.PYTHON_VERSION }} --requirements
+
+      - name: Unit tests
+        working-directory: ${{ env.COLLECTION_PATH }}
+        run: ansible-test units --venv --python ${{ env.PYTHON_VERSION }} --requirements --coverage
+
+      - name: Upload coverage
+        if: matrix.name == '2.18'
+        working-directory: ${{ env.COLLECTION_PATH }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        run: |
+          python -m pip install codecov-cli
+          bash tests/utils/codecov.sh --venv --python ${{ env.PYTHON_VERSION }}
+
+  integration:
+    name: Integration (Harness sandbox)
+    # Never run on pull requests so secrets are not exposed to untrusted code.
+    if: github.event_name != 'pull_request'
+    needs: sanity-and-unit
+    runs-on: ubuntu-latest
+    environment: harness-sandbox
+    concurrency:
+      group: harness-sandbox
+      cancel-in-progress: false
+    env:
+      HARNESS_API_KEY: ${{ secrets.HARNESS_API_KEY }}
+      HARNESS_ACCOUNT: ${{ secrets.HARNESS_ACCOUNT }}
+      HARNESS_ORG: ${{ secrets.HARNESS_ORG }}
+      HARNESS_PROJECT: ${{ secrets.HARNESS_PROJECT }}
+      HARNESS_PIPELINE: ${{ secrets.HARNESS_PIPELINE }}
+    steps:
+      - name: Require internal package index
+        run: |
+          if [ -z "${PIP_INDEX_URL}" ]; then
+            echo "Secret PIP_INDEX_URL is not set; refusing to install from a public index." >&2
+            exit 1
+          fi
+
+      - name: Check out collection
+        uses: actions/checkout@v4
+        with:
+          path: ${{ env.COLLECTION_PATH }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install ansible-core
+        run: python -m pip install "ansible-core>=2.18,<2.19"
+
+      - name: Integration tests
+        working-directory: ${{ env.COLLECTION_PATH }}
+        run: >
+          ansible-test integration pipeline_execute
+          --venv --python ${{ env.PYTHON_VERSION }} --requirements --allow-unsupported --coverage
+
+      - name: Upload coverage
+        working-directory: ${{ env.COLLECTION_PATH }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        run: |
+          python -m pip install codecov-cli
+          bash tests/utils/codecov.sh --venv --python ${{ env.PYTHON_VERSION }}
