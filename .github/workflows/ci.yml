@@ -130,4 +130,3 @@ jobs:
         run: |
           python -m pip install codecov-cli
           bash tests/utils/codecov.sh --venv --python ${{ env.PYTHON_VERSION }}
-
