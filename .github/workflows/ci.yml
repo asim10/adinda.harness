@@ -59,7 +59,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install ansible-core
-        run: python -m pip install ${{ matrix.pip_args }}
+        env:
+          PIP_ARGS: ${{ matrix.pip_args }}
+        run: python -m pip install $PIP_ARGS
 
       - name: Sanity tests
         working-directory: ${{ env.COLLECTION_PATH }}
@@ -128,3 +130,4 @@ jobs:
         run: |
           python -m pip install codecov-cli
           bash tests/utils/codecov.sh --venv --python ${{ env.PYTHON_VERSION }}
+

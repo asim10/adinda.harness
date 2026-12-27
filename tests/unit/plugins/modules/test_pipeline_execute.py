@@ -4,6 +4,7 @@
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -40,12 +41,17 @@ def args(**extra):
 
 
 def sent_request(open_url):
-    """Return (parsed_url, query_dict, headers, data, method) of the single open_url call."""
+    """Return the single open_url call as a namespace: url (parsed), query, headers, data, method."""
     open_url.assert_called_once()
     call = open_url.call_args
-    url = call.args[0]
-    parsed = urlparse(url)
-    return parsed, parse_qs(parsed.query), call.kwargs['headers'], call.kwargs['data'], call.kwargs['method']
+    parsed = urlparse(call.args[0])
+    return SimpleNamespace(
+        url=parsed,
+        query=parse_qs(parsed.query),
+        headers=call.kwargs['headers'],
+        data=call.kwargs['data'],
+        method=call.kwargs['method'],
+    )
 
 
 def test_missing_required_arguments_fails(mod, run_module, open_url):
@@ -63,47 +69,47 @@ def test_success_without_inputs(mod, run_module, open_url):
     assert result['execution_id'] == EXECUTION_ID
     assert result['response'] == API_RESPONSE
 
-    parsed, query, headers, data, method = sent_request(open_url)
-    assert method == 'POST'
-    assert parsed.netloc == 'app.harness.io'
-    assert parsed.path == '/gateway/pipeline/api/pipeline/execute/deploy_app'
-    assert query == {
+    req = sent_request(open_url)
+    assert req.method == 'POST'
+    assert req.url.netloc == 'app.harness.io'
+    assert req.url.path == '/gateway/pipeline/api/pipeline/execute/deploy_app'
+    assert req.query == {
         'accountIdentifier': ['acc1'],
         'orgIdentifier': ['default'],
         'projectIdentifier': ['proj1'],
     }
-    assert headers['x-api-key'] == 'secret-token'
-    assert headers['Content-Type'] == 'application/yaml'
-    assert data == b''
+    assert req.headers['x-api-key'] == 'secret-token'
+    assert req.headers['Content-Type'] == 'application/yaml'
+    assert req.data == b''
 
 
 def test_inputs_dict_is_sent_as_yaml(mod, run_module, open_url):
     inputs = {'pipeline': {'variables': [{'name': 'environment', 'type': 'String', 'value': 'staging'}]}}
 
-    failed, _ = run_module(mod, args(inputs=inputs))
+    failed, result = run_module(mod, args(inputs=inputs))
 
-    assert not failed
-    _, _, headers, data, _ = sent_request(open_url)
-    assert headers['Content-Type'] == 'application/yaml'
-    assert yaml.safe_load(data.decode('utf-8')) == inputs
+    assert not failed, result
+    req = sent_request(open_url)
+    assert req.headers['Content-Type'] == 'application/yaml'
+    assert yaml.safe_load(req.data.decode('utf-8')) == inputs
 
 
 def test_branch_is_url_encoded(mod, run_module, open_url):
-    failed, _ = run_module(mod, args(branch='feature/x y'))
+    failed, result = run_module(mod, args(branch='feature/x y'))
 
-    assert not failed
-    parsed, query, _, _, _ = sent_request(open_url)
-    assert query['branch'] == ['feature/x y']
-    assert 'feature/x y' not in parsed.query
+    assert not failed, result
+    req = sent_request(open_url)
+    assert req.query['branch'] == ['feature/x y']
+    assert 'feature/x y' not in req.url.query
 
 
 def test_custom_base_url_trailing_slash(mod, run_module, open_url):
-    failed, _ = run_module(mod, args(base_url='https://harness.example.com/gateway/'))
+    failed, result = run_module(mod, args(base_url='https://harness.example.com/gateway/'))
 
-    assert not failed
-    parsed, _, _, _, _ = sent_request(open_url)
-    assert parsed.netloc == 'harness.example.com'
-    assert parsed.path == '/gateway/pipeline/api/pipeline/execute/deploy_app'
+    assert not failed, result
+    req = sent_request(open_url)
+    assert req.url.netloc == 'harness.example.com'
+    assert req.url.path == '/gateway/pipeline/api/pipeline/execute/deploy_app'
 
 
 @pytest.mark.parametrize('filename', ['inputs.yaml', 'inputs.yml', 'INPUTS.YML'])
@@ -116,9 +122,9 @@ def test_inputs_file_is_sent_verbatim(mod, run_module, open_url, tmp_path, filen
 
     assert not failed
     assert result['execution_id'] == EXECUTION_ID
-    _, _, headers, data, _ = sent_request(open_url)
-    assert headers['Content-Type'] == 'application/yaml'
-    assert data.decode('utf-8') == content
+    req = sent_request(open_url)
+    assert req.headers['Content-Type'] == 'application/yaml'
+    assert req.data.decode('utf-8') == content
 
 
 def test_inputs_file_wrong_extension_fails(mod, run_module, open_url, tmp_path):
@@ -204,3 +210,4 @@ def test_response_without_execution_uuid_returns_none(mod, run_module, response)
 
     assert not failed
     assert result['execution_id'] is None
+

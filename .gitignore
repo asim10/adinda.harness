@@ -1,0 +1,12 @@
+# ansible-test output (sanity, coverage, temporary venvs)
+tests/output/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Built collection artifacts
+*.tar.gz
+
