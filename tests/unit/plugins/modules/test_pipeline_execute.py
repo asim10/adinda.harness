@@ -210,4 +210,3 @@ def test_response_without_execution_uuid_returns_none(mod, run_module, response)
 
     assert not failed
     assert result['execution_id'] is None
-
