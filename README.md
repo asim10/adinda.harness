@@ -1,5 +1,8 @@
 # Ansible Collection - adinda.harness
 
+[![CI](https://github.com/asim10/adinda.harness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/asim10/adinda.harness/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/asim10/adinda.harness/graph/badge.svg?branch=main)](https://codecov.io/gh/asim10/adinda.harness)
+
 Ansible modules for running and monitoring [Harness](https://www.harness.io/) pipelines through the Harness REST API.
 
 ## Contents
